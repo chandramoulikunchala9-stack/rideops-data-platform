@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
 import { api, ApiError } from "../../api/client";
+import { LensMark } from "../../components/LensMark";
+import { ExampleFleet } from "../components/ExampleFleet";
 import { useLens } from "../LensContext";
 import type { Me, Workspace } from "../types";
 
@@ -10,12 +12,18 @@ import type { Me, Workspace } from "../types";
 function AuthShell({ title, subtitle, children }: { title: string; subtitle?: ReactNode; children: ReactNode }) {
   return (
     <main className="auth-shell" id="main">
-      <div className="auth-card card">
-        <p className="auth-brand">Lens</p>
-        <h1>{title}</h1>
-        {subtitle && <p className="subtitle">{subtitle}</p>}
-        {children}
-      </div>
+      <section className="auth-panel">
+        <a className="auth-brand" href="/"><LensMark size={28} /><span>Lens</span></a>
+        <div className="auth-card">
+          <h1>{title}</h1>
+          {subtitle && <p className="subtitle">{subtitle}</p>}
+          {children}
+        </div>
+        <p className="auth-foot"><span className="state-ic"><svg width="12" height="12" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" /></svg></span>Read-only by design: Lens never writes to your databases.</p>
+      </section>
+      <aside className="auth-aside">
+        <ExampleFleet />
+      </aside>
     </main>
   );
 }

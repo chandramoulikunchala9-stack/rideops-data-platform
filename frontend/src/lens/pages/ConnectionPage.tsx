@@ -19,6 +19,8 @@ import {
   ENGINE_SOURCES, ENV_LABEL, METRIC_CAPABILITY, STATE_META, engineLabel, formatBytes, formatSince, formatSpan, timeAgo,
 } from "../status";
 import type { Connection, ConnectionStatus, HistoryPoint, Snapshot, TestResult, Uptime } from "../types";
+import { FixPanel } from "../components/FixPanel";
+import { fixFor, type HelpContext } from "../connectionHelp";
 import { StageList } from "./AddConnectionPage";
 import { usePolling } from "./FleetPage";
 
@@ -37,6 +39,9 @@ function metric(value: number | null | undefined, unit = "") {
  *  A value the check returned always wins; then the engine's own reason; then the capability list. */
 function gate(c: Connection, latest: Snapshot | null, capability: string, unavailableKey: string, metricKey: string) {
   if (latest?.metrics?.[metricKey] != null) return null;
+  // No answer is not the same as "this engine cannot report it".
+  if (!latest) return "Not read yet: no check has finished";
+  if (!latest.reachable) return "Not read: the last check did not reach the database";
   const reason = latest?.unavailable?.[unavailableKey];
   if (reason) return reason;
   if (!c.capabilities.includes(capability)) return `Not available for ${engineLabel(c.engine)}`;
@@ -99,6 +104,10 @@ export function ConnectionPage() {
         // Engine notes not already shown in place of a figure (e.g. query text needs a monitoring role).
         const shownNa = new Set(["connections", "cache.hit_ratio", "replication", "queries.long_running", "locks.blocked"]);
         const otherNotes = Object.entries(latest?.unavailable ?? {}).filter(([k]) => !shownNa.has(k));
+        const helpContext: HelpContext = {
+          engine: c.engine, tlsMode: c.tls_mode, host: c.host ?? undefined, port: c.port, username: c.username, database: c.database,
+        };
+        const latestFix = latest?.error_code ? fixFor(latest.error_code, { ...helpContext, message: latest.error_message ?? "" }) : null;
         return (
           <>
             <ConnectionTabs showState={false} />
@@ -141,13 +150,13 @@ export function ConnectionPage() {
               </p>
             )}
             {retest && <Card title="Re-test result" actions={<button className="btn small" type="button" onClick={() => setRetest(null)}>Close</button>}>
-              <StageList result={retest} /></Card>}
+              <StageList result={retest} context={helpContext} /></Card>}
 
             <div className="report">
               <section className="status-band" data-tone={meta.tone} aria-labelledby="status-title">
                 <div className="status-now">
                   <h2 id="status-title" className="status-state">
-                    <Icon name={meta.icon} size={26} /> {meta.label}
+                    <span className="status-ic"><Icon name={meta.icon} size={20} /></span> <span className="status-word">{meta.label}</span>
                   </h2>
                   <p className="status-since">
                     {since ? <>For {since}</> : <>No state change recorded yet</>}
@@ -159,6 +168,7 @@ export function ConnectionPage() {
                       {latest.error_code && <> <code>{latest.error_code}</code></>}
                     </p>
                   )}
+                  {latestFix && !retest && <FixPanel fix={latestFix} tone="critical" />}
                 </div>
                 <div className="status-score">
                   <p className="status-score-value">
@@ -244,8 +254,12 @@ export function ConnectionPage() {
                 </ReportSection>
               )}
 
-              <AsyncView state={history} isEmpty={(h) => h.length === 0} empty="No checks yet. The first one runs within a minute of saving.">
-                {(h) => (
+              <AsyncView state={history}>
+                {(h) => h.length === 0 || h.every((p) => p.latency_ms == null) ? (
+                  <Card title="Latency" subtitle="Each health check, last 24 hours (ms)">
+                    <p className="state">No latency yet: the database has not answered a check.</p>
+                  </Card>
+                ) : (
                   <ChartCard title="Latency" subtitle="Each health check, last 24 hours (ms)" height={220}
                     chart={
                       <ResponsiveContainer width="100%" height="100%">

@@ -56,6 +56,12 @@ def classify(exc: Exception) -> AdapterError:
     """Map a libpq error to a stage + catalogue code (§22)."""
     msg = str(exc).strip().splitlines()[0] if str(exc).strip() else type(exc).__name__
     low = str(exc).lower()
+    # Checked before the TLS rules: libpq ends this message with "no encryption" when TLS is off,
+    # but the cause is a missing pg_hba.conf line for Lens's address, not TLS.
+    if "no pg_hba.conf entry" in low:
+        return AdapterError(
+            "AUTH", "CONN_AUTH_FAILED", "The server has no pg_hba.conf rule for this connection: " + msg
+        )
     if "server does not support ssl" in low or "no encryption" in low:
         return AdapterError(
             "TLS", "CONN_TLS_REQUIRED", "The server and Lens disagree on TLS: " + msg
@@ -140,14 +146,21 @@ class PostgresAdapter(DatabaseAdapter):
         }
         if cfg.pinned_ip:
             kwargs["hostaddr"] = cfg.pinned_ip  # connect to the IP the Network Guard approved
-        if cfg.tls_mode in ("verify-ca", "verify-full"):
+        if cfg.tls_mode == "verify-full":
             kwargs["sslrootcert"] = ca_path or "system"
+        elif cfg.tls_mode == "verify-ca" and ca_path:
+            kwargs["sslrootcert"] = ca_path  # without a CA, connect() stops first: libpq rejects "system" here
         if cfg.options.get("target_session_attrs"):
             kwargs["target_session_attrs"] = cfg.options["target_session_attrs"]
         return kwargs
 
     @contextmanager
     def connect(self) -> Iterator[psycopg.Connection]:
+        if self.cfg.tls_mode == "verify-ca" and not self.secret.ca_cert_pem:
+            # libpq checks against the system CA store only together with a host name check
+            # (sslrootcert=system needs verify-full), so verify-ca always needs an uploaded CA.
+            raise AdapterError("TLS", "CONN_TLS_VERIFY_FAILED", "Verify CA needs the server's CA certificate. "
+                               "Upload it, or choose Verify full or Require.")  # fmt: skip
         with self._ca_file() as ca_path:
             try:
                 conn = psycopg.connect(

@@ -1,17 +1,31 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
 import { api, ApiError, uploadFile } from "../../api/client";
 import { useApi } from "../../api/useApi";
 import { Card } from "../../components/Card";
+import { EngineLogo } from "../../components/EngineLogo";
 import { Icon } from "../../components/Icon";
+import { FixPanel } from "../components/FixPanel";
+import { fixFor, isLocalHost, TLS_GUIDE, type HelpContext } from "../connectionHelp";
 import { useLens } from "../LensContext";
 import { engineLabel } from "../status";
-import type { Connection, EngineInfo, ParsedUrl, TestResult } from "../types";
+import type { Connection, EngineInfo, ParsedUrl, TestResult, Workspace, WorkspaceSettings } from "../types";
 
 // Add connection wizard: 1 Engine → 2 Details → 3 Security & network → 4 Test & save.
 // The password stays in component state only; it is sent to the API for the test and the save,
 // never shown again, and never put back into a URL.
+
+// The landing page's "Test and connect" leaves the visitor's URL in this tab's session storage.
+// It is read once to fill the URL field and removed on mount; nothing is sent until the user continues.
+const LANDING_URL_KEY = "lens:connect-url";
+function readLandingUrl(): string {
+  try {
+    return sessionStorage.getItem(LANDING_URL_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
 
 type Step = 1 | 2 | 3 | 4;
 const STEPS = ["Engine", "Details", "Security & network", "Test & save"];
@@ -86,9 +100,17 @@ function draftBody(f: Form) {
   };
 }
 
-export function StageList({ result }: { result: TestResult }) {
+/** The test's stages, then what went wrong and how to fix it for each failed or warning stage. */
+export function StageList({ result, context = {}, actions = {} }:
+  { result: TestResult; context?: HelpContext; actions?: Record<string, ReactNode> }) {
   const seen = new Set(result.stages.map((s) => s.stage));
+  const fixes = result.stages.flatMap((s) => {
+    if (s.ok && !s.warning) return [];
+    const fix = fixFor(s.code, { ...context, message: s.message }, s.stage);
+    return fix ? [{ key: s.stage, fix, code: s.code, tone: s.ok || s.warning ? "warning" as const : "critical" as const }] : [];
+  });
   return (
+    <>
     <ul className="stage-list" aria-live="polite">
       {result.stages.map((s) => {
         const tone = s.ok ? (s.warning ? "warning" : "good") : s.warning ? "warning" : "critical";
@@ -106,6 +128,12 @@ export function StageList({ result }: { result: TestResult }) {
           <span className="stage-name">{STAGE_LABEL[s]}</span><span className="stage-msg muted">not run</span><span /></li>
       ))}
     </ul>
+    {fixes.length > 0 && (
+      <div className="fix-list" aria-label="How to fix">
+        {fixes.map((f) => <FixPanel key={f.key} fix={f.fix} tone={f.tone} action={f.code ? actions[f.code] : undefined} />)}
+      </div>
+    )}
+    </>
   );
 }
 
@@ -114,10 +142,17 @@ export function AddConnectionPage() {
   const navigate = useNavigate();
   const ws = workspace?.workspace_id ?? "";
   const engines = useApi<{ engines: EngineInfo[]; egress_ips: string[] }>("/meta/engines");
-  const settings = useApi<{ settings: { allow_insecure_connections: boolean } }>(ws ? `/workspaces/${ws}` : null);
+  const settings = useApi<Workspace>(ws ? `/workspaces/${ws}` : null);
   const [step, setStep] = useState<Step>(1);
   const [form, setForm] = useState<Form>(EMPTY);
-  const [url, setUrl] = useState("");
+  const [url, setUrl] = useState(readLandingUrl);
+  useEffect(() => {
+    try {
+      sessionStorage.removeItem(LANDING_URL_KEY);
+    } catch {
+      /* storage blocked: nothing was stored */
+    }
+  }, []);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [test, setTest] = useState<TestResult | null>(null);
@@ -219,6 +254,69 @@ export function AddConnectionPage() {
   }
   const insecureAllowed = settings.data?.settings?.allow_insecure_connections ?? false;
   const isFile = form.engine === "sqlite";
+  const localHost = isLocalHost(form.host);
+
+  // Owners can allow unencrypted connections from the TLS step, where the need comes up.
+  // Workspace network policy, changed in place where a test runs into it. The API replaces the whole
+  // settings object, so every field is sent. Returns whether the change was saved.
+  async function updateSettings(change: Partial<WorkspaceSettings>): Promise<boolean> {
+    const current = settings.data?.settings;
+    if (!current) return false;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.patch(`/workspaces/${ws}`, { settings: { ...current, ...change } });
+      settings.reload();
+      return true;
+    } catch (err) {
+      setError((err as ApiError).message);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function allowInsecure(allow: boolean) {
+    if (await updateSettings({ allow_insecure_connections: allow })) {
+      if (!allow && form.tls_mode === "disable") set("tls_mode", "require");
+    }
+  }
+
+  const port = Number(form.port) || engines.data?.engines.find((e) => e.engine === form.engine)?.default_port || 0;
+  async function allowPortAndRetest() {
+    const ports = settings.data?.settings.allowed_ports ?? [];
+    if (await updateSettings({ allowed_ports: [...new Set([...ports, port])] })) await runTest();
+  }
+
+  async function allowInsecureAndUseDisabled() {
+    if (await updateSettings({ allow_insecure_connections: true })) {
+      setTlsTouched(true);
+      set("tls_mode", "disable");
+    }
+  }
+
+  // One-click fixes on the test result, for roles allowed to apply them (the API checks the role again).
+  const testActions: Record<string, ReactNode> = {};
+  if (can("admin") && port) {
+    testActions.CONN_PORT_NOT_ALLOWED = (
+      <button type="button" className="btn primary small" disabled={busy} onClick={() => void allowPortAndRetest()}>
+        Allow port {port} in this workspace and re-test
+      </button>
+    );
+  }
+  if (can("owner") && !insecureAllowed && form.tls_mode === "disable") {
+    testActions.CONN_TLS_REQUIRED = (
+      <button type="button" className="btn primary small" disabled={busy} onClick={() => void allowInsecureAndUseDisabled()}>
+        Allow unencrypted connections in this workspace
+      </button>
+    );
+  }
+
+  function toSecurityStep() {
+    // A local database with no TLS choice in its URL most likely has TLS off: start on Disabled when allowed.
+    if (!tlsTouched && localHost && insecureAllowed && form.tls_mode !== "disable") set("tls_mode", "disable");
+    setStep(3);
+  }
   const detailsValid = isFile ? Boolean(form.name.trim() && form.database)
     : form.engine && form.host.trim() && form.name.trim() && form.username.trim();
 
@@ -253,13 +351,12 @@ export function AddConnectionPage() {
 
       {step === 1 && (
         <Card title="Paste a connection URL" subtitle="Fastest. Your password moves to a secure field and is never stored in the URL.">
-          <form onSubmit={parseUrl} className="stack">
-            <div className="field">
-              <label htmlFor="url">Connection URL</label>
-              <input id="url" className="mono" value={url} onChange={(e) => setUrl(e.target.value)} autoComplete="off"
-                     spellCheck={false} placeholder="postgresql://lens_ro@db.example.com:5432/shop?sslmode=verify-full" />
-            </div>
-            <div><button className="btn primary" type="submit" disabled={!url.trim()}>Continue with URL</button></div>
+          <form onSubmit={parseUrl} className="connect-bar">
+            <Icon name="sources" size={20} className="connect-bar-icon" />
+            <label className="sr-only" htmlFor="url">Connection URL</label>
+            <input id="url" className="mono" value={url} onChange={(e) => setUrl(e.target.value)} autoComplete="off"
+                   spellCheck={false} placeholder="postgresql://lens_ro@db.example.com:5432/shop?sslmode=verify-full" />
+            <button className="btn primary" type="submit" disabled={!url.trim()}>Continue with URL <Icon name="arrow" size={16} /></button>
           </form>
           <p className="divider-text">or choose an engine</p>
           <div className="engine-grid">
@@ -268,7 +365,7 @@ export function AddConnectionPage() {
               return (
                 <button key={e.engine} type="button" className="engine-tile" disabled={Boolean(missing)}
                         onClick={() => { setTlsTouched(false); setForm({ ...EMPTY, engine: e.engine, port: String(e.default_port ?? "") }); setStep(2); }}>
-                  <strong>{e.label}</strong>
+                  <span className="engine-tile-head"><EngineLogo engine={e.engine} size={20} /><strong>{e.label}</strong></span>
                   <span className="engine-note">{missing ?? (e.engine === "sqlite" ? "Upload a file" : "Connect by host or URL")}</span>
                 </button>
               );
@@ -294,7 +391,7 @@ export function AddConnectionPage() {
               </div>
             </form>
           ) : (
-          <form className="form-grid" onSubmit={(e) => { e.preventDefault(); setStep(3); }}>
+          <form className="form-grid" onSubmit={(e) => { e.preventDefault(); toSecurityStep(); }}>
             <div className="field span-2">
               <label htmlFor="name">Display name *</label>
               <input id="name" value={form.name} onChange={(e) => set("name", e.target.value)} required maxLength={80} />
@@ -354,13 +451,46 @@ export function AddConnectionPage() {
                          onChange={() => { setTlsTouched(true); set("tls_mode", mode); }} /> {label}
                 </label>
               ))}
-              <p className="hint">
-                Not sure? Managed databases (RDS, Cloud SQL, Neon, Supabase, Atlas) work with <strong>Verify full</strong>.
-                Choose <strong>Require</strong> only for a server with a self-signed certificate: it still encrypts, but cannot prove it is talking to your server.
-              </p>
+              {can("owner") ? (
+                <label className="radio-row">
+                  <input type="checkbox" checked={insecureAllowed} disabled={busy || !settings.data}
+                         onChange={(e) => void allowInsecure(e.target.checked)} />
+                  Allow unencrypted connections in this workspace (for databases on your own machine or private network)
+                </label>
+              ) : !insecureAllowed && localHost && (
+                <p className="hint">To use Disabled, ask a workspace owner to allow unencrypted connections.</p>
+              )}
+              {localHost && form.tls_mode !== "disable" && (
+                <p className="notice" role="note">
+                  {form.host} is on this machine or a private network. Databases there, including the official Docker images,
+                  usually have TLS off, so {form.tls_mode === "require" ? "Require" : "a Verify mode"} will fail. Choose Disabled unless you turned TLS on.
+                </p>
+              )}
+              {form.tls_mode === "verify-ca" && !form.ca_cert_pem.trim() && !localHost && (
+                <p className="notice" role="note">
+                  {form.engine === "postgres"
+                    ? "Verify CA needs the server's CA certificate for PostgreSQL. Paste or upload it below, or choose Verify full or Require."
+                    : "Without a CA certificate below, Lens checks the server against public CAs only, so a self-signed certificate will fail."}
+                </p>
+              )}
+              {form.engine === "mssql" && form.tls_mode.startsWith("verify") && (
+                <p className="hint">SQL Server: Lens's driver encrypts but can't verify the certificate, so the Verify modes work like Require.</p>
+              )}
+              <details className="tls-guide">
+                <summary>Not sure which to choose?</summary>
+                <dl>
+                  {TLS_GUIDE.map((g) => (
+                    <div key={g.where}>
+                      <dt>{g.where}</dt>
+                      <dd><strong>{g.pick}.</strong> {g.why}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </details>
             </fieldset>
             <div className="field">
-              <label htmlFor="ca">CA certificate (optional, PEM)</label>
+              <label htmlFor="ca">CA certificate ({form.tls_mode === "verify-ca" && form.engine === "postgres" ? "required for Verify CA" : "optional"}, PEM)</label>
+              <p className="hint">The public certificate that signed the server's certificate (for a self-signed server, its own certificate). Never the private .key file.</p>
               <textarea id="ca" rows={4} className="mono" value={form.ca_cert_pem} onChange={(e) => set("ca_cert_pem", e.target.value)}
                         placeholder="-----BEGIN CERTIFICATE-----" />
               <input type="file" accept=".pem,.crt" aria-label="Upload CA certificate file"
@@ -370,7 +500,8 @@ export function AddConnectionPage() {
               <strong>How Lens reaches the database:</strong> directly over the internet.{" "}
               {engines.data?.egress_ips.length
                 ? <>Allowlist these IPs in your firewall: <code>{engines.data.egress_ips.join(", ")}</code></>
-                : "This server has no fixed egress IPs configured."}{" "}
+                : "This server has no fixed egress IPs configured, so Lens connects from the public IP of the machine it runs on: allow that IP."}{" "}
+              The database must have a public address, and its firewall (for AWS, the security group) must allow the port.{" "}
               SSH tunnels (v1.x) and the Lens agent (v2) are planned.
             </div>
             <div className="toolbar">
@@ -400,7 +531,12 @@ export function AddConnectionPage() {
             )}
             <div><button type="button" className="btn primary" onClick={runTest} disabled={busy}>
               {busy && !test ? "Testing…" : test ? "Re-run test" : "Test connection"}</button></div>
-            {test && <StageList result={test} />}
+            {test && (
+              <StageList result={test} context={{
+                engine: form.engine, tlsMode: form.tls_mode, hasCa: Boolean(form.ca_cert_pem.trim()), host: form.host,
+                port: form.port, username: form.username, database: form.database, egressIps: engines.data?.egress_ips,
+              }} actions={testActions} />
+            )}
             {test?.grant_script && (
               <details className="grant">
                 <summary>This role can write. Show the SQL for a read-only role</summary>
@@ -416,7 +552,7 @@ export function AddConnectionPage() {
             )}
             {test && (
               <p className="notice" role="status">
-                {test.ok ? `Ready to save. Monitoring every ${form.check_interval_s / 60} min.` : "The test failed. Fix the details and retry."}
+                {test.ok ? `Ready to save. Monitoring every ${form.check_interval_s / 60} min.` : "The test failed. Follow the fix above, go Back to change the details, then re-run the test."}
               </p>
             )}
             <div className="toolbar">

@@ -1,6 +1,7 @@
 import { NavLink, useParams } from "react-router-dom";
 
 import { useApi } from "../../api/useApi";
+import { EngineLogo } from "../../components/EngineLogo";
 import { useLens } from "../LensContext";
 import type { Connection } from "../types";
 import { StateBadge } from "./StateBadge";
@@ -25,7 +26,7 @@ export function ConnectionTabs({ showState = true }: { showState?: boolean }) {
     <div className="conn-tabs-wrap">
       {conn.data && (
         <p className="conn-tabs-title">
-          <NavLink to="/lens">Databases</NavLink> / <strong>{conn.data.name}</strong>
+          <NavLink to={`/lens?open=${conn.data.id}`}>Databases</NavLink> / <EngineLogo engine={conn.data.engine} size={14} /> <strong>{conn.data.name}</strong>
           {showState && <> <StateBadge state={conn.data.current_state} /></>}
         </p>
       )}

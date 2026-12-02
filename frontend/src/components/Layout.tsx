@@ -7,6 +7,7 @@ import { useLens } from "../lens/LensContext";
 import { STATE_META, STATE_ORDER } from "../lens/status";
 import type { Connection } from "../lens/types";
 import { Icon, type IconName } from "./Icon";
+import { LensMark } from "./LensMark";
 
 interface NavItem {
   to: string;
@@ -28,9 +29,10 @@ const DEMO_REPORTS: NavItem[] = [
   { to: "/settings", label: "Access", icon: "settings" },
 ];
 const DEMO_PATHS = DEMO_REPORTS.map((item) => `${item.to}/*`);
-const NAV_CONNECTIONS = 6; // the rest are one click away on Databases
 
 type Theme = "light" | "dark" | "system";
+const nextTheme: Record<Theme, Theme> = { light: "dark", dark: "system", system: "light" };
+const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]?.toUpperCase()).join("") || "?";
 
 // Light by default, like the landing page; dark and "follow the system" stay one click away.
 function readTheme(): Theme {
@@ -89,6 +91,7 @@ export function Layout() {
   const onDemoReport = DEMO_PATHS.some((p) => matchPath(p, pathname));
   const showDemo = lensOff || onDemoReport || onDemoConnection;
   const alertsActive = ["/lens/alerts", "/lens/channels"].some((p) => pathname.startsWith(p));
+  const problems = list.filter((c) => STATE_META[c.current_state]?.tone === "critical").length;
 
   const apiState = health.loading && !health.data ? "checking" : health.data?.status === "ok" ? "ok" : "down";
   return (
@@ -96,58 +99,38 @@ export function Layout() {
       <a className="skip-link" href="#main">
         Skip to content
       </a>
-      <aside className="sidebar">
+      <aside className="sidebar spine">
         {/* A plain link: the landing page lives outside the dashboard's router (basename /app). */}
-        <a className="brand" href="/">
+        <a className="brand" href="/" aria-label="Lens, back to the landing page">
+          <LensMark size={30} inverse />
           <span className="brand-name">Lens</span>
-          <span className="brand-sub">Database status and analytics</span>
         </a>
         <nav className="nav" aria-label="Main">
           {!lensOff && (
             <div className="nav-group">
               <NavLink to="/lens" end>
                 <Icon name="sources" />
-                Databases
+                <span className="nav-label">Databases</span>
+                {problems > 0 && <span className="count-badge" aria-label={`${problems} need attention`}>{problems}</span>}
               </NavLink>
-              {list.length > 0 && (
-                <ul className="nav-connections" aria-label="Connections">
-                  {list.slice(0, NAV_CONNECTIONS).map((c) => {
-                    const meta = STATE_META[c.current_state];
-                    return (
-                      <li key={c.id}>
-                        <NavLink to={`/lens/connections/${c.id}`} title={`${c.name}: ${meta.label}`}>
-                          <span className="state-dot" data-tone={meta.tone} aria-hidden="true" />
-                          <span className="nav-connection-name">{c.name}</span>
-                          <span className="sr-only">, {meta.label}</span>
-                        </NavLink>
-                      </li>
-                    );
-                  })}
-                  {list.length > NAV_CONNECTIONS && (
-                    <li className="nav-more">
-                      <NavLink to="/lens" end>All {list.length} databases</NavLink>
-                    </li>
-                  )}
-                </ul>
-              )}
               {signedIn && (
                 <>
                   <NavLink to="/lens/alerts" className={alertsActive ? "active" : undefined}>
                     <Icon name="alerts" />
-                    Alerts
+                    <span className="nav-label">Alerts</span>
                   </NavLink>
                   <NavLink to="/lens/incidents">
                     <Icon name="warning" />
-                    Incidents
+                    <span className="nav-label">Incidents</span>
                   </NavLink>
                   <NavLink to="/lens/dashboards">
                     <Icon name="analytics" />
-                    Dashboards
+                    <span className="nav-label">Dashboards</span>
                   </NavLink>
                   <NavLink to="/lens/notifications">
                     <Icon name="activity" />
-                    Notifications
-                    {unread > 0 && <span className="count-badge" aria-label={`${unread} unread`}>{unread}</span>}
+                    <span className="nav-label">Inbox</span>
+                    {unread > 0 && <span className="count-badge is-unread" aria-label={`${unread} unread`}>{unread}</span>}
                   </NavLink>
                 </>
               )}
@@ -155,61 +138,65 @@ export function Layout() {
           )}
           {showDemo && (
             <div className="nav-group nav-demo" role="group" aria-labelledby="nav-demo-label">
-              <p className="nav-group-label" id="nav-demo-label">
-                Demo warehouse <span className="nav-demo-note">synthetic data</span>
-              </p>
+              <p className="nav-group-label" id="nav-demo-label">Demo <span className="nav-demo-note">synthetic</span></p>
               {DEMO_REPORTS.map((item) => (
                 <NavLink key={item.to} to={item.to}>
                   <Icon name={item.icon} />
-                  {item.label}
+                  <span className="nav-label">{item.label}</span>
                 </NavLink>
               ))}
             </div>
           )}
         </nav>
         <div className="sidebar-footer">
+          <button type="button" className="spine-btn" onClick={() => setTheme(nextTheme[theme])}
+                  aria-label={`Theme: ${theme}. Switch to ${nextTheme[theme]}`} title={`Theme: ${theme}`}>
+            <Icon name={theme === "dark" ? "moon" : theme === "light" ? "sun" : "monitor"} />
+            <span className="nav-label">{theme === "system" ? "Auto" : theme === "dark" ? "Dark" : "Light"}</span>
+          </button>
           {signedIn && lens.me && (
-            <div className="account">
-              <span className="account-name">{lens.me.user.display_name}</span>
-              {lens.me.memberships.length > 1 ? (
-                <div className="field account-workspace">
-                  <label htmlFor="workspace">Workspace</label>
-                  <select id="workspace" value={lens.workspace?.workspace_id ?? ""}
-                          onChange={(e) => lens.setWorkspace(e.target.value)}>
-                    {lens.me.memberships.map((m) => (
-                      <option key={m.workspace_id} value={m.workspace_id}>{m.name} ({m.role})</option>
-                    ))}
-                  </select>
+            <details className="account">
+              <summary className="spine-btn" aria-label={`Account: ${lens.me.user.display_name}`}>
+                <span className="account-initials" aria-hidden="true">{initials(lens.me.user.display_name)}</span>
+                <span className="api-dot" data-state={apiState} aria-hidden="true" />
+                <span className="nav-label">You</span>
+              </summary>
+              <div className="account-pop">
+                <span className="account-name">{lens.me.user.display_name}</span>
+                {lens.me.memberships.length > 1 ? (
+                  <div className="field account-workspace">
+                    <label htmlFor="workspace">Workspace</label>
+                    <select id="workspace" value={lens.workspace?.workspace_id ?? ""}
+                            onChange={(e) => lens.setWorkspace(e.target.value)}>
+                      {lens.me.memberships.map((m) => (
+                        <option key={m.workspace_id} value={m.workspace_id}>{m.name} ({m.role})</option>
+                      ))}
+                    </select>
+                  </div>
+                ) : (
+                  <span className="api-meta account-workspace">{lens.workspace?.name} · {lens.workspace?.role}</span>
+                )}
+                <div className="api-status" role="status" data-state={apiState}>
+                  <span className="api-dot" aria-hidden="true" />
+                  <span className="api-text">
+                    {apiState === "checking" ? "Checking API…" : apiState === "ok" ? "API connected" : "API unavailable"}
+                    {health.data && <span className="api-meta">v{health.data.version} · {health.data.environment}</span>}
+                  </span>
                 </div>
-              ) : (
-                <span className="api-meta account-workspace">{lens.workspace?.name} · {lens.workspace?.role}</span>
-              )}
-              <button type="button" className="btn small" onClick={() => void lens.signOut()}>Log out</button>
-            </div>
+                <button type="button" className="btn small" onClick={() => void lens.signOut()}>Log out</button>
+              </div>
+            </details>
           )}
           {lens.status === "signed_out" && (
-            <NavLink className="btn small" to="/login">Log in</NavLink>
+            <NavLink className="spine-btn" to="/login"><Icon name="arrow" /><span className="nav-label">Log in</span></NavLink>
           )}
-          <div className="api-status" role="status" data-state={apiState}
-               title={apiState === "ok" ? "API connected" : apiState === "down" ? "API unavailable" : "Checking API"}>
-            <span className="api-dot" aria-hidden="true" />
-            <span className="api-text">
-              {apiState === "checking" ? "Checking API…" : apiState === "ok" ? "API connected" : "API unavailable"}
-              {health.data && (
-                <span className="api-meta">
-                  v{health.data.version} · {health.data.environment}
-                </span>
-              )}
-            </span>
-          </div>
-          <div className="field theme-field">
-            <label htmlFor="theme">Theme</label>
-            <select id="theme" value={theme} onChange={(e) => setTheme(e.target.value as Theme)}>
-              <option value="light">Light</option>
-              <option value="dark">Dark</option>
-              <option value="system">System</option>
-            </select>
-          </div>
+          {!signedIn && (
+            <div className="api-status" role="status" data-state={apiState}
+                 title={apiState === "ok" ? "API connected" : apiState === "down" ? "API unavailable" : "Checking API"}>
+              <span className="api-dot" aria-hidden="true" />
+              <span className="sr-only">{apiState === "ok" ? "API connected" : apiState === "down" ? "API unavailable" : "Checking API"}</span>
+            </div>
+          )}
         </div>
       </aside>
       <main id="main" className="main" tabIndex={-1}>

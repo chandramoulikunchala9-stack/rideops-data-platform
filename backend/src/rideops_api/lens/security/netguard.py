@@ -92,7 +92,7 @@ def check(
                                  "NETWORK_POLICY")  # fmt: skip
     if port not in set(allowed_ports):
         raise NetworkPolicyError("CONN_PORT_NOT_ALLOWED", 403,
-                                 f"Port {port} is not allowed; ask an admin to add it.", "NETWORK_POLICY")  # fmt: skip
+                                 f"Port {port} is not allowed in this workspace; a workspace admin can allow it.", "NETWORK_POLICY")  # fmt: skip
     try:
         addresses = resolver(host, port)
     except (OSError, UnicodeError) as exc:

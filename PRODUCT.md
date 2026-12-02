@@ -79,8 +79,11 @@ Success: a user connects a database and within seconds can answer "is my databas
 ## Brand Commitments
 
 - Name: Lens. "RideOps" survives only as the name of the demo warehouse and of the repository.
-- The app must match the landing page (`frontend/index.html`): Familjen Grotesk with IBM Plex Mono,
-  white ground, near-black ink #232323, mint accent #a1ffcb, sharp corners (user requirement).
+- The app must match the landing page (`frontend/index.html`) (user requirement).
+- Identity (replaced 2026-11-27 at the user's request, "use different colours and fonts and animations"):
+  the Lab Notebook. Pale green quadrille paper ground, graphite greys, blue ink for actions and notes,
+  red pencil for failures, yellow highlighter for the current place; Bricolage Grotesque with Martian
+  Mono, Kalam handwriting only for notes on real events. The lens mark and a light ground stay.
 - Imagery is data visuals drawn from the product's own data (status timelines, uptime bars,
   sparklines, schema and size visuals); no stock photography (user decision).
 

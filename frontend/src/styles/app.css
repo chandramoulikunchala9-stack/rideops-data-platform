@@ -1,7 +1,8 @@
 /*
- * RideOps dashboard. Shares the landing page's world: Familjen Grotesk + IBM Plex Mono, white ground,
- * ink #232323, one mint accent, sharp corners. The shell is the landing page's ink band; colour does
- * jobs (source applications, cities, state), never decoration.
+ * Lens app. Shares the landing page's world, the Lab Notebook: quadrille paper, graphite text, blue ink
+ * for actions, yellow highlighter for the current place, red pencil for failures, Bricolage Grotesque
+ * with Martian Mono. The sidebar is the notebook's cloth cover; colour does jobs (state, measured
+ * metrics, compared entities), never decoration.
  */
 *,
 *::before,
@@ -12,7 +13,7 @@
 html,
 body {
   margin: 0;
-  background: var(--page);
+  background-color: var(--page);
   color: var(--text-primary);
   font-family: var(--font);
   font-size: 15px;
@@ -20,9 +21,25 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* Bricolage Grotesque runs 400 to 600; bold means 600. The page is one sheet of quadrille paper. */
+b,
+strong,
+h1,
+h2,
+h3 {
+  font-weight: 600;
+}
+body {
+  background-image:
+    linear-gradient(var(--grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+  background-size: 20px 20px;
+  font-variation-settings: "opsz" 14;
+}
+
 ::selection {
   background: var(--mint);
-  color: #232323;
+  color: #26302b;
 }
 
 a {
@@ -75,24 +92,25 @@ a:hover {
   flex-direction: column;
   gap: 22px;
   overflow-y: auto;
-  scrollbar-color: #4a4a4a transparent;
+  scrollbar-color: #a9b8a8 transparent;
 }
 .sidebar :focus-visible {
   outline-color: var(--mint);
 }
 
 .brand {
-  display: grid;
-  gap: 2px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
   padding: 0 10px;
   color: #ffffff;
   text-decoration: none;
 }
 .brand-name {
-  font-size: 21px;
+  font-size: 20px;
   font-weight: 500;
   letter-spacing: -0.02em;
-  line-height: 1.1;
+  line-height: 1;
 }
 .brand-sub {
   font-size: 12.5px;
@@ -122,7 +140,7 @@ a:hover {
   border-radius: var(--radius-sm);
   color: var(--rail-text);
   text-decoration: none;
-  font-weight: 500;
+  font-weight: 400;
   white-space: nowrap;
   transition: background-color 160ms ease, color 160ms ease;
 }
@@ -139,10 +157,11 @@ a:hover {
 }
 .nav a.active {
   background: var(--mint);
-  color: #232323;
+  color: #26302b;
+  font-weight: 500;
 }
 .nav a.active .icon {
-  color: #232323;
+  color: #26302b;
 }
 
 /* Each connection under Databases, worst state first, with its state as a dot (the name's
@@ -180,7 +199,7 @@ a:hover {
   background: var(--status-neutral);
 }
 .state-dot[data-tone="good"] {
-  background: var(--mint);
+  background: var(--status-good);
 }
 .state-dot[data-tone="warning"] {
   background: var(--status-warning);
@@ -232,8 +251,9 @@ a:hover {
   background: var(--rail-muted);
   flex: none;
 }
+/* green ink lightened for the cloth cover (same value as the dark theme's good text) */
 .api-status[data-state="ok"] .api-dot {
-  background: var(--mint);
+  background: #6fd28a;
 }
 .api-status[data-state="down"] .api-dot {
   background: var(--status-critical);
@@ -242,7 +262,7 @@ a:hover {
   color: var(--rail-muted);
 }
 .sidebar .field select {
-  background-color: #2e2e2e;
+  background-color: rgba(255, 255, 255, 0.08);
   border-color: rgba(255, 255, 255, 0.16);
   color: #ffffff;
 }
@@ -264,14 +284,16 @@ a:hover {
 }
 .page-header h1 {
   margin: 0;
-  font-size: 34px;
-  font-weight: 400;
-  letter-spacing: var(--display-tracking);
-  line-height: 1.08;
+  font-size: 40px;
+  font-weight: 600;
+  font-variation-settings: "opsz" 96;
+  letter-spacing: -0.035em;
+  line-height: 1.04;
   text-wrap: balance;
 }
 .page-header p {
-  margin: 6px 0 0;
+  margin: 8px 0 0;
+  font-size: 16px;
   color: var(--text-secondary);
   max-width: 70ch;
 }
@@ -428,13 +450,21 @@ input {
   border: 1px solid var(--border-strong);
   background: var(--surface-1);
   border-radius: var(--radius-sm);
-  padding: 6px 12px;
+  min-height: 38px;
+  padding: 0 14px;
   cursor: pointer;
   font-weight: 500;
   font-size: 14px;
   color: inherit;
   text-decoration: none;
+  white-space: nowrap;
   transition: background-color 150ms ease, border-color 150ms ease;
+}
+.btn .icon {
+  transition: transform 300ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.btn:hover:not(:disabled) .icon:last-child:not(:first-child) {
+  transform: translateX(2px);
 }
 .btn:hover:not(:disabled) {
   background: var(--surface-2);
@@ -447,6 +477,7 @@ input {
   cursor: not-allowed;
 }
 .btn.primary {
+  border-radius: 4px;
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-ink);
@@ -455,7 +486,8 @@ input {
   background: var(--accent-hover);
 }
 .btn.small {
-  padding: 3px 9px;
+  min-height: 30px;
+  padding: 0 10px;
   font-size: 13px;
 }
 .segmented {
@@ -487,8 +519,8 @@ input {
 .field {
   display: inline-flex;
   flex-direction: column;
-  gap: 3px;
-  font-size: 12px;
+  gap: 5px;
+  font-size: 13px;
   color: var(--text-secondary);
 }
 .field select,
@@ -496,21 +528,30 @@ input {
   border: 1px solid var(--border-strong);
   background: var(--surface-1);
   border-radius: var(--radius-sm);
-  padding: 5px 8px;
-  font-size: 14px;
-  min-height: 34px;
+  padding: 7px 10px;
+  font-size: 15px;
+  min-height: 40px;
+  color: var(--text-primary);
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+.field select:focus-visible,
+.field input:focus-visible,
+.field textarea:focus-visible {
+  outline: none;
+  border-color: var(--text-primary);
+  box-shadow: 0 0 0 3px var(--mint);
 }
 .field select {
   appearance: none;
   padding-right: 30px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23686868' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2359635c' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right 9px center;
 }
 .sidebar .field select {
   background-repeat: no-repeat;
   background-position: right 9px center;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23a4a4a4' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23a9b8a8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
 }
 input::placeholder {
   color: var(--text-muted);
@@ -747,10 +788,11 @@ input::placeholder {
 .badge {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 2px 8px;
+  gap: 6px;
+  min-height: 26px;
+  padding: 0 10px 0 8px;
   border-radius: 999px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
   background: var(--surface-2);
   color: var(--text-primary);
@@ -791,17 +833,17 @@ table {
 th,
 td {
   text-align: left;
-  padding: 9px 10px;
+  padding: 12px 12px;
   border-bottom: 1px solid var(--grid);
-  vertical-align: top;
+  vertical-align: middle;
 }
 th {
-  font-size: 12.5px;
-  font-weight: 500;
-  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--text-muted);
   white-space: nowrap;
-  background: var(--surface-2);
-  border-bottom-color: var(--border);
+  background: none;
+  border-bottom-color: var(--border-strong);
 }
 thead th:first-child {
   border-top-left-radius: var(--radius-sm);
@@ -1706,7 +1748,7 @@ tr.selected {
     padding: 18px 16px 40px;
   }
   .page-header h1 {
-    font-size: 28px;
+    font-size: 30px;
   }
   .split {
     grid-template-columns: 1fr;

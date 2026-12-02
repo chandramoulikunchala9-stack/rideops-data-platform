@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useParams, useSearchParams } from "react-router-dom";
 
 import { api, ApiError, apiUrl } from "../../api/client";
 import { useApi } from "../../api/useApi";
@@ -22,8 +22,11 @@ export function QueryPage() {
   const saved = useApi<SavedQuery[]>(ws ? `/workspaces/${ws}/saved-queries?connection_id=${id}` : null);
   const conn = useApi<{ engine: string }>(ws ? base : null);
   const isMongo = conn.data?.engine === "mongodb";
-  const [sqlText, setSql] = useState("SELECT 1;");
-  const [touched, setTouched] = useState(false);
+  // A query handed over from the fleet drawer (?sql=) starts in the editor; it still runs only on Run.
+  const [params] = useSearchParams();
+  const handed = params.get("sql");
+  const [sqlText, setSql] = useState(handed ?? "SELECT 1;");
+  const [touched, setTouched] = useState(Boolean(handed));
   const shown = !touched && isMongo ? '{"collection": "orders", "find": {}, "limit": 50}' : sqlText;
   const [verdict, setVerdict] = useState<Verdict | null>(null);
   const [result, setResult] = useState<QueryResult | null>(null);

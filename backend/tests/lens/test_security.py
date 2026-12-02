@@ -255,3 +255,38 @@ def test_short_server_version():
 
     assert short_version("16.15 (Ubuntu 16.15-0ubuntu0.24.04.1)") == "PostgreSQL 16.15"
     assert short_version("17.5") == "PostgreSQL 17.5"
+
+
+@pytest.mark.parametrize("message, stage, code", [
+    # libpq appends "no encryption" here, but the cause is pg_hba.conf, not TLS.
+    ('connection failed: FATAL:  no pg_hba.conf entry for host "203.0.113.5", user "lens_ro", database "shop", '
+     "no encryption", "AUTH", "CONN_AUTH_FAILED"),
+    ("server does not support SSL, but SSL was required", "TLS", "CONN_TLS_REQUIRED"),
+    ('weak sslmode "verify-ca" may not be used with sslrootcert=system (use "verify-full")', "TLS",
+     "CONN_TLS_VERIFY_FAILED"),
+    ('FATAL:  password authentication failed for user "lens_ro"', "AUTH", "CONN_AUTH_FAILED"),
+])  # fmt: skip
+def test_postgres_classify(message, stage, code):
+    from rideops_api.lens.adapters.postgres import classify
+
+    err = classify(Exception(message))
+    assert (err.stage, err.code) == (stage, code)
+    if "pg_hba" in message:
+        assert "203.0.113.5" in err.message  # the address to allow is shown to the user
+
+
+def test_postgres_verify_ca_needs_an_uploaded_ca():
+    from rideops_api.lens.adapters.base import AdapterError, ConnectionConfig, Secret
+    from rideops_api.lens.adapters.postgres import PostgresAdapter
+
+    cfg = ConnectionConfig(connection_id=None, engine="postgres", host="db.example.com", port=5432, database="shop",
+                           username="lens_ro", options={}, tls_mode="verify-ca", pinned_ip=None)  # fmt: skip
+    with pytest.raises(AdapterError) as exc, PostgresAdapter(cfg, Secret(password="x")).connect():
+        pass
+    assert (exc.value.stage, exc.value.code) == ("TLS", "CONN_TLS_VERIFY_FAILED")
+    assert "CA certificate" in exc.value.message
+    # With an uploaded CA the file is used; verify-full alone may still fall back to the system store.
+    with_ca = PostgresAdapter(cfg, Secret(password="x", ca_cert_pem="pem"))._kwargs("/tmp/ca.pem")
+    assert with_ca["sslrootcert"] == "/tmp/ca.pem"
+    full = ConnectionConfig(**{**cfg.__dict__, "tls_mode": "verify-full"})
+    assert PostgresAdapter(full, Secret())._kwargs(None)["sslrootcert"] == "system"

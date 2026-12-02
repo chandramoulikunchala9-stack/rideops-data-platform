@@ -12,6 +12,8 @@ driver then connects by name (no IP pinning for SRV, a documented limitation).
 """
 
 import json
+import os
+import tempfile
 import time
 from collections import Counter
 from collections.abc import Iterator
@@ -110,7 +112,7 @@ class MongoAdapter(DatabaseAdapter):
     def srv(self) -> bool:
         return str(self.cfg.options.get("srv", "")).lower() == "true"
 
-    def _client(self) -> pymongo.MongoClient:
+    def _client(self, ca_path: str | None = None) -> pymongo.MongoClient:
         opts = self.cfg.options
         kwargs: dict[str, Any] = {
             "username": self.cfg.username or None, "password": self.secret.password or None,
@@ -120,6 +122,8 @@ class MongoAdapter(DatabaseAdapter):
             "socketTimeoutMS": MAX_TIME_MS + 5000, "appname": "rideops-lens", "readPreference": "secondaryPreferred",
             "retryWrites": False,
         }  # fmt: skip
+        if ca_path and self.cfg.tls_mode in ("verify-ca", "verify-full"):
+            kwargs["tlsCAFile"] = ca_path
         if self.cfg.tls_mode == "require":
             kwargs["tlsAllowInvalidCertificates"] = True
         elif self.cfg.tls_mode == "verify-ca":
@@ -138,15 +142,31 @@ class MongoAdapter(DatabaseAdapter):
                                    **kwargs)  # fmt: skip
 
     @contextmanager
-    def connect(self) -> Iterator[MongoSession]:
-        client = self._client()
+    def _ca_file(self) -> Iterator[str | None]:
+        """Uploaded CA → private temp file (0600), deleted after use. No user-supplied paths."""
+        if not self.secret.ca_cert_pem:
+            yield None
+            return
+        fd, path = tempfile.mkstemp(prefix="lens-ca-", suffix=".pem")
         try:
-            client.admin.command("ping")
-            yield MongoSession(client, client[self.cfg.database or "test"])
-        except (merr.PyMongoError, merr.ConfigurationError) as exc:
-            raise classify(exc) from exc
+            with os.fdopen(fd, "w") as fh:
+                fh.write(self.secret.ca_cert_pem)
+            os.chmod(path, 0o600)
+            yield path
         finally:
-            client.close()
+            os.unlink(path)
+
+    @contextmanager
+    def connect(self) -> Iterator[MongoSession]:
+        with self._ca_file() as ca_path:
+            client = self._client(ca_path)
+            try:
+                client.admin.command("ping")
+                yield MongoSession(client, client[self.cfg.database or "test"])
+            except (merr.PyMongoError, merr.ConfigurationError) as exc:
+                raise classify(exc) from exc
+            finally:
+                client.close()
 
     # ----------------------------------------------------------------------- test
     def test(self) -> TestResult:

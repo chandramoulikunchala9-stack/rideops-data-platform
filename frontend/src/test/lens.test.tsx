@@ -93,11 +93,43 @@ describe("Lens", () => {
     await user.type(screen.getByLabelText("Password"), "correct-horse-battery-1");
     await user.click(screen.getByRole("button", { name: "Log in" }));
     expect(await screen.findByRole("heading", { name: "Databases" })).toBeInTheDocument();
-    const rows = await screen.findAllByRole("row");
-    expect(within(rows[1]!).getByText("orders-legacy")).toBeInTheDocument();
-    expect(within(rows[1]!).getByText("Unreachable")).toBeInTheDocument();
-    expect(within(rows[2]!).getByText("Healthy")).toBeInTheDocument();
+    const board = await screen.findByRole("list", { name: "Databases, worst first" });
+    const cards = within(board).getAllByRole("listitem");
+    expect(within(cards[0]!).getByText("orders-legacy")).toBeInTheDocument();
+    expect(within(cards[0]!).getByText("Unreachable")).toBeInTheDocument();
+    expect(within(cards[1]!).getByText("Healthy")).toBeInTheDocument();
     expect(screen.getByText("203.0.113.5")).toBeInTheDocument();
+    // the next step names the worst database
+    expect(screen.getByText(/Start with/)).toHaveTextContent("Start with orders-legacy: unreachable");
+  });
+
+  it("opens a database's report in the drawer beside the board", async () => {
+    const status: ConnectionStatus = {
+      connection: conn({ id: "c2", name: "orders-legacy", current_state: "unreachable", health_score: null, sparkline: [] }),
+      uptime_24h: 50,
+      latest: {
+        taken_at: new Date().toISOString(), state: "unreachable", reachable: false, latency_ms: null, error_code: "DNS",
+        error_message: "Host name not found.", server_version: null, uptime_s: null, db_size_bytes: null,
+        health_score: null, score_breakdown: [], metrics: {}, details: {}, unavailable: {},
+      },
+    };
+    stubApi({
+      "/auth/me": { body: me },
+      [`/workspaces/${WS}/connections`]: {
+        body: [conn({}), conn({ id: "c2", name: "orders-legacy", current_state: "unreachable", health_score: null, sparkline: [] })],
+      },
+      [`/workspaces/${WS}/status/overview`]: { body: { total: 2, by_state: { healthy: 1, unreachable: 1 }, worst: [], egress_ips: [] } },
+      [`/workspaces/${WS}/connections/c2/status`]: { body: status },
+      [`/workspaces/${WS}/connections/c2/uptime`]: { body: { window: "24h", uptime_pct: 50, checks: 2, bars: [] } },
+    });
+    const user = userEvent.setup();
+    renderAt("/lens");
+    await user.click(await screen.findByRole("link", { name: /orders-legacy, Unreachable/ }));
+    const drawer = await screen.findByRole("complementary", { name: "orders-legacy" });
+    expect(await within(drawer).findByRole("alert")).toHaveTextContent("Host name not found.");
+    expect(within(drawer).getByRole("link", { name: /Open full report/ })).toHaveAttribute("href", "/lens/connections/c2");
+    await user.click(within(drawer).getByRole("button", { name: "Close the report" }));
+    expect(screen.queryByRole("complementary", { name: "orders-legacy" })).not.toBeInTheDocument();
   });
 
   it("walks the add-connection wizard: paste URL → details → test → save", async () => {
@@ -144,6 +176,108 @@ describe("Lens", () => {
     // The URL with the password was never sent anywhere except the parse call.
     expect(calls.filter((c) => JSON.stringify(c.body ?? "").includes("s3cret@")).map((c) => c.path))
       .toEqual([`/workspaces/${WS}/connections/parse-url`]);
+  });
+
+  it("explains a failed test and how to fix it, with the context of the connection", async () => {
+    const failed: TestResult = {
+      test_id: "t2", ok: false, server_version: null, capabilities: [], privilege_findings: [], grant_script: null,
+      stages: [
+        { stage: "DNS", ok: true, ms: 3, message: "ec2.example.com → 3.3.3.3", code: null, warning: false },
+        { stage: "NETWORK_POLICY", ok: true, ms: 0, message: "Public address", code: null, warning: false },
+        { stage: "TCP", ok: true, ms: 20, message: "", code: null, warning: false },
+        { stage: "TLS", ok: false, ms: 0, message: "Verify CA needs the server's CA certificate.", code: "CONN_TLS_VERIFY_FAILED", warning: false },
+      ],
+    };
+    stubApi({
+      "/auth/me": { body: me },
+      "/meta/engines": { body: { engines: [{ engine: "postgres", label: "PostgreSQL", default_port: 5432, release: "v1", example: null, available: true, capabilities: [] }], egress_ips: [] } },
+      [`/workspaces/${WS}`]: { body: { settings: { allow_insecure_connections: false } } },
+      [`POST /workspaces/${WS}/connections/parse-url`]: {
+        body: { engine: "postgres", host: "ec2.example.com", port: 5432, database: "shop", username: "lens_ro", options: { sslmode: "verify-ca" },
+                tls_mode: "verify-ca", has_password: false, display_url: "postgresql://lens_ro@ec2.example.com:5432/shop" },
+      },
+      [`POST /workspaces/${WS}/connections/test`]: { body: failed },
+    });
+    const user = userEvent.setup();
+    renderAt("/lens/connections/new");
+    await user.type(await screen.findByLabelText("Connection URL"), "postgresql://lens_ro@ec2.example.com:5432/shop?sslmode=verify-ca");
+    await user.click(screen.getByRole("button", { name: "Continue with URL" }));
+    await user.click(await screen.findByRole("button", { name: "Next →" }));
+    // Before testing: the TLS step warns that Verify CA needs a certificate and explains the choices.
+    expect(screen.getByText(/Verify CA needs the server's CA certificate for PostgreSQL/)).toBeInTheDocument();
+    expect(screen.getByText(/Your own server \(an EC2 instance/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Next →" }));
+    await user.click(screen.getByRole("button", { name: /Test connection/ }));
+    const fix = await screen.findByText("Verify CA needs the server's certificate");
+    const panel = fix.closest("details")!;
+    expect(panel).toHaveAttribute("open");
+    expect(within(panel).getByText(/SHOW ssl_cert_file/)).toBeInTheDocument();
+    expect(within(panel).getByText(/choose Require/)).toBeInTheDocument();
+  });
+
+  it("lets an admin allow a blocked port from the failed test and re-tests", async () => {
+    let ports: number[] = [];
+    const stage = (ok: boolean) => ({
+      test_id: "t3", ok, server_version: null, capabilities: [], privilege_findings: [], grant_script: null,
+      stages: ok
+        ? [{ stage: "NETWORK_POLICY", ok: true, ms: 0, message: "Private network allowed by policy", code: null, warning: false }]
+        : [{ stage: "NETWORK_POLICY", ok: false, ms: 0, message: "Port 5433 is not allowed in this workspace.", code: "CONN_PORT_NOT_ALLOWED", warning: false }],
+    });
+    const calls = stubApi({
+      "/auth/me": { body: me },
+      "/meta/engines": { body: { engines: [{ engine: "postgres", label: "PostgreSQL", default_port: 5432, release: "v1", example: null, available: true, capabilities: [] }], egress_ips: [] } },
+      [`/workspaces/${WS}`]: () => ({ body: { id: WS, settings: { allow_insecure_connections: true, allowed_ports: ports, egress_allowlist: [] } } }),
+      [`PATCH /workspaces/${WS}`]: (body) => {
+        ports = (body as { settings: { allowed_ports: number[] } }).settings.allowed_ports;
+        return { body: { id: WS, settings: { allow_insecure_connections: true, allowed_ports: ports, egress_allowlist: [] } } };
+      },
+      [`POST /workspaces/${WS}/connections/parse-url`]: {
+        body: { engine: "postgres", host: "localhost", port: 5433, database: "pickandgo", username: "postgres", options: { sslmode: "disable" },
+                tls_mode: "disable", has_password: false, display_url: "postgresql://postgres@localhost:5433/pickandgo" },
+      },
+      [`POST /workspaces/${WS}/connections/test`]: () => ({ body: stage(ports.includes(5433)) }),
+    });
+    const user = userEvent.setup();
+    renderAt("/lens/connections/new");
+    await user.type(await screen.findByLabelText("Connection URL"), "postgresql://postgres@localhost:5433/pickandgo?sslmode=disable");
+    await user.click(screen.getByRole("button", { name: "Continue with URL" }));
+    await user.click(await screen.findByRole("button", { name: "Next →" }));
+    await user.click(screen.getByRole("button", { name: "Next →" }));
+    await user.click(screen.getByRole("button", { name: /Test connection/ }));
+    await user.click(await screen.findByRole("button", { name: "Allow port 5433 in this workspace and re-test" }));
+    expect(await screen.findByText(/Ready to save/)).toBeInTheDocument();
+    expect(calls.find((c) => c.method === "PATCH")!.body).toEqual({ settings: { allow_insecure_connections: true, allowed_ports: [5433], egress_allowlist: [] } });
+  });
+
+  it("lets an owner allow unencrypted connections for a local database, then starts it on Disabled", async () => {
+    let insecure = false;
+    const calls = stubApi({
+      "/auth/me": { body: me },
+      "/meta/engines": { body: { engines: [{ engine: "postgres", label: "PostgreSQL", default_port: 5432, release: "v1", example: null, available: true, capabilities: [] }], egress_ips: [] } },
+      [`/workspaces/${WS}`]: () => ({ body: { id: WS, settings: { allow_insecure_connections: insecure, allowed_ports: [], egress_allowlist: [] } } }),
+      [`PATCH /workspaces/${WS}`]: (body) => {
+        insecure = (body as { settings: { allow_insecure_connections: boolean } }).settings.allow_insecure_connections;
+        return { body: { id: WS, settings: { allow_insecure_connections: insecure, allowed_ports: [], egress_allowlist: [] } } };
+      },
+      [`POST /workspaces/${WS}/connections/parse-url`]: {
+        body: { engine: "postgres", host: "localhost", port: 5432, database: "rideops", username: "postgres", options: {},
+                tls_mode: "require", has_password: false, display_url: "postgresql://postgres@localhost:5432/rideops" },
+      },
+    });
+    const user = userEvent.setup();
+    renderAt("/lens/connections/new");
+    await user.type(await screen.findByLabelText("Connection URL"), "postgresql://postgres@localhost:5432/rideops");
+    await user.click(screen.getByRole("button", { name: "Continue with URL" }));
+    await user.click(await screen.findByRole("button", { name: "Next →" }));
+    expect(screen.getByText(/usually have TLS off, so Require will fail/)).toBeInTheDocument();
+    await user.click(screen.getByLabelText(/Allow unencrypted connections in this workspace/));
+    await waitFor(() => expect(screen.getByLabelText(/^Disabled/)).toBeEnabled());
+    const patch = calls.find((c) => c.method === "PATCH")!;
+    expect(patch.body).toEqual({ settings: { allow_insecure_connections: true, allowed_ports: [], egress_allowlist: [] } });
+    // Back to details and forward again: a local host with no sslmode in its URL now starts on Disabled.
+    await user.click(screen.getByRole("button", { name: "← Back" }));
+    await user.click(screen.getByRole("button", { name: "Next →" }));
+    expect(screen.getByLabelText(/^Disabled/)).toBeChecked();
   });
 
   it("shows a connection's state, prod banner and score breakdown", async () => {

@@ -154,7 +154,7 @@ def run_test(
         "allow_insecure_connections", False
     ):
         stages.append(StageResult("TLS", False, 0, "Insecure connections are disabled for this workspace. "
-                                  "An owner can allow them in workspace settings.", "CONN_TLS_REQUIRED"))  # fmt: skip
+                                  "An owner can allow them on the Security & network step.", "CONN_TLS_REQUIRED"))  # fmt: skip
         return TestResult(False, stages)
     pinned = None
     if not trusted:
