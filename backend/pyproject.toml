@@ -22,7 +22,7 @@ dependencies = [
     "SQLAlchemy==2.0.58",  # 2.1 needs Python 3.11; the project supports 3.10
     "argon2-cffi==25.1.0",
     "cryptography==50.0.2",
-    "sqlglot==30.34.0",
+    "sqlglot==30.35.0",
 ]
 
 [project.optional-dependencies]
